@@ -1,0 +1,9 @@
+{
+  "name": "bulletyard-io",
+  "version": "1.0.0",
+  "description": "Bulletyard.io multiplayer game server (no dependencies)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED"
+}
