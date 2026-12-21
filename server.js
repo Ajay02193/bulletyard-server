@@ -75,14 +75,26 @@ function closeConn(conn) {
   if (!conn.alive) return;
   conn.alive = false;
   try { conn.socket.destroy(); } catch (e) {}
-  if (conn.room && conn.player) { Sim.removePlayer(conn.room.world, conn.player.id); conn.room.conns.delete(conn); balanceBots(conn.room); }
+  if (conn.room && conn.player) { Sim.removePlayer(conn.room.world, conn.player.id); conn.room.conns.delete(conn); balanceBots(conn.room); cleanupRooms(); }
 }
 
 // ---------------- rooms ----------------
 const rooms = [];
 function countHumans() { return rooms.reduce((n, r) => n + r.conns.size, 0); }
-function newRoom() { const r = { id: rooms.length + 1, world: Sim.createWorld(), conns: new Set(), tick: 0 }; rooms.push(r); balanceBots(r); return r; }
-function findRoom() { return rooms.find(r => r.conns.size < MAX_HUMANS) || newRoom(); }
+let roomSeq = 0;
+function makeCode() { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let c; do { c = ""; for (let i = 0; i < 5; i++) c += A[crypto.randomInt(A.length)]; } while (rooms.some(r => r.code === c)); return c; }
+function newRoom(code, pub) { const r = { id: ++roomSeq, code: code || makeCode(), pub: !!pub, world: Sim.createWorld(), conns: new Set(), tick: 0 }; rooms.push(r); balanceBots(r); return r; }
+// code: undefined = public matchmaking, "new" = new private room (party leader), other = join that room (invite link)
+function findRoom(code) {
+  if (code === "new") return newRoom(null, false);
+  if (code) {
+    const r = rooms.find(x => x.code === code);
+    if (r && r.conns.size < MAX_HUMANS) return r;
+    if (!r) return newRoom(code, false);          // keeps invite links working after a server restart
+  }
+  return rooms.find(r => r.pub && r.conns.size < MAX_HUMANS) || newRoom(null, true);
+}
+function cleanupRooms() { for (let i = rooms.length - 1; i >= 0; i--) if (rooms[i].conns.size === 0 && (!rooms[i].pub || rooms.filter(r => r.pub).length > 1)) rooms.splice(i, 1); }
 function balanceBots(room) {
   const W = room.world, bots = [...W.players.values()].filter(p => p.bot);
   const want = Math.max(0, TARGET_PLAYERS - room.conns.size);
@@ -95,11 +107,12 @@ function onMessage(conn, text) {
   let m; try { m = JSON.parse(text); } catch (e) { return; }
   conn.lastMsg = Date.now();
   if (m.t === "join" && !conn.player) {
-    const room = findRoom();
+    const code = typeof m.room === "string" ? m.room.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || undefined : undefined;
+    const room = findRoom(code);
     const skin = Number.isInteger(m.skin) && m.skin >= 0 && m.skin < 6 ? m.skin : 0;
     conn.room = room; conn.player = Sim.addPlayer(room.world, { name: clean(m.name), skin });
     room.conns.add(conn); balanceBots(room);
-    send(conn, { t: "welcome", id: conn.player.id, room: room.id });
+    send(conn, { t: "welcome", id: conn.player.id, room: room.code, pub: room.pub });
   } else if (m.t === "in" && conn.player) {
     const i = conn.player.input;
     i.mx = Math.max(-1, Math.min(1, +m.mx || 0)); i.my = Math.max(-1, Math.min(1, +m.my || 0));
